@@ -5,7 +5,7 @@ from pathlib import Path
 
 block_cipher = None
 
-project_root = Path(__file__).parent
+project_root = Path.cwd()
 
 a = Analysis(
     ['gui/main.py'],
@@ -64,5 +64,4 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=str(project_root / 'icon.ico') if (project_root / 'icon.ico').exists() else None,
 )
