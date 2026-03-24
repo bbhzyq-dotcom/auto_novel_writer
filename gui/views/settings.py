@@ -2,8 +2,11 @@ from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QTabWidget, QFormLayout, QLineEdit,
     QDoubleSpinBox, QSpinBox, QMessageBox, QGroupBox,
-    QComboBox, QCheckBox, QTextEdit
+    QComboBox, QCheckBox, QTextEdit, QScrollArea,
+    QTableWidget, QTableWidgetItem, QHeaderView
 )
+
+from .rag_editor import RAGEditorWidget
 
 
 class ProviderConfigWidget(QWidget):
@@ -385,6 +388,131 @@ class RAGManageWidget(QWidget):
                 QMessageBox.warning(self, "错误", f"清除失败: {e}")
 
 
+class PromptEditorWidget(QWidget):
+    def __init__(self, config_manager, parent=None):
+        super().__init__(parent)
+        self.config_manager = config_manager
+        self.current_project_id = None
+        self._init_ui()
+
+    def _init_ui(self):
+        layout = QVBoxLayout(self)
+
+        info_label = QLabel("提示词模板用于自定义写作和审稿的行为。修改后会影响后续的写作流程。")
+        layout.addWidget(info_label)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll_content = QWidget()
+        scroll_layout = QVBoxLayout(scroll_content)
+
+        writer_group = QGroupBox("写作提示词")
+        writer_layout = QFormLayout()
+
+        self.writer_system_text = QTextEdit()
+        self.writer_system_text.setPlaceholderText("写作系统提示词...")
+        self.writer_system_text.setMinimumHeight(150)
+        writer_layout.addRow("系统提示词:", self.writer_system_text)
+
+        self.writer_user_text = QTextEdit()
+        self.writer_user_text.setPlaceholderText("写作用户提示词模板...")
+        self.writer_user_text.setMinimumHeight(100)
+        writer_layout.addRow("用户提示词:", self.writer_user_text)
+
+        writer_group.setLayout(writer_layout)
+        scroll_layout.addWidget(writer_group)
+
+        reviewer_group = QGroupBox("审稿提示词")
+        reviewer_layout = QFormLayout()
+
+        self.reviewer_system_text = QTextEdit()
+        self.reviewer_system_text.setPlaceholderText("审稿系统提示词...")
+        self.reviewer_system_text.setMinimumHeight(150)
+        reviewer_layout.addRow("系统提示词:", self.reviewer_system_text)
+
+        self.reviewer_user_text = QTextEdit()
+        self.reviewer_user_text.setPlaceholderText("审稿用户提示词模板...")
+        self.reviewer_user_text.setMinimumHeight(100)
+        reviewer_layout.addRow("用户提示词:", self.reviewer_user_text)
+
+        reviewer_group.setLayout(reviewer_layout)
+        scroll_layout.addWidget(reviewer_group)
+
+        scroll.setWidget(scroll_content)
+        layout.addWidget(scroll)
+
+        buttons = QHBoxLayout()
+        self.save_btn = QPushButton("保存")
+        self.save_btn.clicked.connect(self._on_save)
+        self.reset_btn = QPushButton("重置为默认")
+        self.reset_btn.clicked.connect(self._on_reset)
+        buttons.addWidget(self.save_btn)
+        buttons.addWidget(self.reset_btn)
+        layout.addLayout(buttons)
+
+    def load_project(self, project_id: str):
+        self.current_project_id = project_id
+        self._load_prompts()
+
+    def _load_prompts(self):
+        if not self.current_project_id:
+            from gui.controllers.project import DEFAULT_WRITER_SYSTEM_PROMPT, DEFAULT_WRITER_USER_PROMPT, DEFAULT_REVIEWER_SYSTEM_PROMPT, DEFAULT_REVIEWER_USER_PROMPT
+            self.writer_system_text.setText(DEFAULT_WRITER_SYSTEM_PROMPT)
+            self.writer_user_text.setText(DEFAULT_WRITER_USER_PROMPT)
+            self.reviewer_system_text.setText(DEFAULT_REVIEWER_SYSTEM_PROMPT)
+            self.reviewer_user_text.setText(DEFAULT_REVIEWER_USER_PROMPT)
+            return
+
+        try:
+            from gui.controllers.project import ProjectController
+            project_controller = ProjectController()
+            project = project_controller.load_project(self.current_project_id)
+            if project and project.prompt_templates:
+                self.writer_system_text.setText(project.prompt_templates.writer_system)
+                self.writer_user_text.setText(project.prompt_templates.writer_user)
+                self.reviewer_system_text.setText(project.prompt_templates.reviewer_system)
+                self.reviewer_user_text.setText(project.prompt_templates.reviewer_user)
+            else:
+                from gui.controllers.project import DEFAULT_WRITER_SYSTEM_PROMPT, DEFAULT_WRITER_USER_PROMPT, DEFAULT_REVIEWER_SYSTEM_PROMPT, DEFAULT_REVIEWER_USER_PROMPT
+                self.writer_system_text.setText(DEFAULT_WRITER_SYSTEM_PROMPT)
+                self.writer_user_text.setText(DEFAULT_WRITER_USER_PROMPT)
+                self.reviewer_system_text.setText(DEFAULT_REVIEWER_SYSTEM_PROMPT)
+                self.reviewer_user_text.setText(DEFAULT_REVIEWER_USER_PROMPT)
+        except Exception as e:
+            QMessageBox.warning(self, "错误", f"加载提示词失败: {e}")
+
+    def _on_save(self):
+        if not self.current_project_id:
+            QMessageBox.warning(self, "错误", "请先选择一个项目")
+            return
+
+        try:
+            from gui.controllers.project import ProjectController
+            project_controller = ProjectController()
+            project = project_controller.load_project(self.current_project_id)
+            if project:
+                from gui.controllers.project import PromptTemplates
+                project.prompt_templates = PromptTemplates(
+                    writer_system=self.writer_system_text.toPlainText(),
+                    writer_user=self.writer_user_text.toPlainText(),
+                    reviewer_system=self.reviewer_system_text.toPlainText(),
+                    reviewer_user=self.reviewer_user_text.toPlainText(),
+                )
+                project_controller.save_project(project)
+                QMessageBox.information(self, "成功", "提示词已保存")
+            else:
+                QMessageBox.warning(self, "错误", "项目不存在")
+        except Exception as e:
+            QMessageBox.warning(self, "错误", f"保存失败: {e}")
+
+    def _on_reset(self):
+        from gui.controllers.project import DEFAULT_WRITER_SYSTEM_PROMPT, DEFAULT_WRITER_USER_PROMPT, DEFAULT_REVIEWER_SYSTEM_PROMPT, DEFAULT_REVIEWER_USER_PROMPT
+        self.writer_system_text.setText(DEFAULT_WRITER_SYSTEM_PROMPT)
+        self.writer_user_text.setText(DEFAULT_WRITER_USER_PROMPT)
+        self.reviewer_system_text.setText(DEFAULT_REVIEWER_SYSTEM_PROMPT)
+        self.reviewer_user_text.setText(DEFAULT_REVIEWER_USER_PROMPT)
+
+
 class SettingsView(QWidget):
     def __init__(self, config_manager, parent=None):
         super().__init__(parent)
@@ -398,7 +526,10 @@ class SettingsView(QWidget):
 
         tabs.addTab(AIConfigWidget(self.config_manager), "AI配置")
         tabs.addTab(WritingConfigWidget(self.config_manager), "写作参数")
+        tabs.addTab(PromptEditorWidget(self.config_manager), "提示词")
         self.rag_widget = RAGManageWidget(self.config_manager)
-        tabs.addTab(self.rag_widget, "RAG管理")
+        tabs.addTab(self.rag_widget, "RAG状态")
+        self.rag_editor_widget = RAGEditorWidget(self.config_manager)
+        tabs.addTab(self.rag_editor_widget, "RAG编辑器")
 
         layout.addWidget(tabs)

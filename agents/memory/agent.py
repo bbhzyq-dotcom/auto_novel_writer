@@ -202,3 +202,104 @@ class MemoryAgent:
 
         key_sentences = sentences[:3] + sentences[-2:]
         return '。'.join(key_sentences) + '。'
+
+    async def get_all_entries(self, project_id: str) -> List[dict]:
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            SELECT id, chapter_num, content, summary, created_at
+            FROM chapters
+            WHERE project_id = ?
+            ORDER BY chapter_num
+        """, (project_id,))
+
+        rows = cursor.fetchall()
+        conn.close()
+
+        return [
+            {
+                "id": row[0],
+                "chapter_num": row[1],
+                "content": row[2],
+                "summary": row[3],
+                "created_at": row[4],
+                "type": "chapter"
+            }
+            for row in rows
+        ]
+
+    async def add_entry(self, project_id: str, chapter_num: int, content: str, summary: str = None) -> int:
+        if summary is None:
+            summary = self._generate_summary(content)
+
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            INSERT INTO chapters (project_id, chapter_num, content, summary)
+            VALUES (?, ?, ?, ?)
+        """, (project_id, chapter_num, content, summary))
+
+        entry_id = cursor.lastrowid
+        conn.commit()
+        conn.close()
+        return entry_id
+
+    async def update_entry(self, entry_id: int, content: str = None, summary: str = None) -> bool:
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+
+        if content is not None:
+            if summary is None:
+                summary = self._generate_summary(content)
+            cursor.execute("""
+                UPDATE chapters SET content = ?, summary = ?
+                WHERE id = ?
+            """, (content, summary, entry_id))
+        elif summary is not None:
+            cursor.execute("""
+                UPDATE chapters SET summary = ?
+                WHERE id = ?
+            """, (summary, entry_id))
+
+        affected = cursor.rowcount
+        conn.commit()
+        conn.close()
+        return affected > 0
+
+    async def delete_entry(self, entry_id: int) -> bool:
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+
+        cursor.execute("DELETE FROM chapters WHERE id = ?", (entry_id,))
+        affected = cursor.rowcount
+        conn.commit()
+        conn.close()
+        return affected > 0
+
+    async def search_entries(self, project_id: str, keyword: str) -> List[dict]:
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            SELECT id, chapter_num, content, summary, created_at
+            FROM chapters
+            WHERE project_id = ? AND (content LIKE ? OR summary LIKE ?)
+            ORDER BY chapter_num
+        """, (project_id, f"%{keyword}%", f"%{keyword}%"))
+
+        rows = cursor.fetchall()
+        conn.close()
+
+        return [
+            {
+                "id": row[0],
+                "chapter_num": row[1],
+                "content": row[2],
+                "summary": row[3],
+                "created_at": row[4],
+                "type": "chapter"
+            }
+            for row in rows
+        ]

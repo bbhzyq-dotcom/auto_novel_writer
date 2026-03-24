@@ -19,6 +19,109 @@ class ChapterVersion:
 
 
 @dataclass
+class LoopControlConfig:
+    mode: str = "manual"
+    auto_loop_count: int = 1
+    current_loop: int = 1
+    current_stage: str = "idle"
+    batch_size: int = 3
+
+
+@dataclass
+class StageResult:
+    stage: str = ""
+    success: bool = False
+    data: Any = None
+    message: str = ""
+    chapters: List[Any] = None
+    scores: List[Dict[str, Any]] = None
+    feedback: str = ""
+
+    def __post_init__(self):
+        if self.chapters is None:
+            self.chapters = []
+        if self.scores is None:
+            self.scores = []
+
+
+DEFAULT_WRITER_SYSTEM_PROMPT = """你是一位专业的小说作家，擅长创作引人入胜的长篇故事。
+
+当前项目信息:
+- 小说类型: {genre}
+- 目标字数: {word_target}字/章
+
+故事大纲:
+{outline}
+
+人物设定:
+{characters}
+
+世界观设定:
+{world_settings}
+
+已有上下文（来自RAG知识库）:
+{context}
+
+写作要求:
+1. 严格按照大纲进行创作
+2. 保持与已有上下文的一致性
+3. 字数控制在{word_target}字左右（允许±10%偏差）
+4. 风格要连贯统一
+5. 章节之间要有自然的衔接
+
+请创作第{chapter_num}章的内容。"""
+
+DEFAULT_WRITER_USER_PROMPT = """请写"{chapter_title}"：
+{chapter_summary}"""
+
+DEFAULT_REVIEWER_SYSTEM_PROMPT = """你是一位专业的小说审稿编辑，拥有丰富的文学批评经验。
+
+你的任务是审阅小说章节，从以下三个维度进行评分：
+
+## 评分维度
+
+1. **风格一致性（权重30%）**: 与已有章节文风的匹配程度
+2. **前后逻辑（权重40%）**: 情节衔接是否自然流畅，有无逻辑矛盾
+3. **细节准确性（权重30%）**: 人物设定，世界观是否前后一致
+
+## 评分标准（每项0-10分）
+
+- 9-10分：优秀，几乎无需修改
+- 7-8分：良好，有小问题可以改进
+- 5-6分：一般，有明显问题需要修改
+- 3-4分：较差，有严重问题
+- 1-2分：很差，需要大幅重写
+
+## 审稿范围
+
+需要审阅的章节:
+{chapters_content}
+
+已有上下文（来自RAG知识库）:
+{context}
+
+请对每个章节进行评分，并给出具体的修改意见。"""
+
+DEFAULT_REVIEWER_USER_PROMPT = """请审阅第{chapter_num}章的内容：
+{content}
+
+评分维度：
+1. 风格一致性（30%权重）
+2. 前后逻辑（40%权重）
+3. 细节准确性（30%权重）
+
+请给出评分和修改意见。"""
+
+
+@dataclass
+class PromptTemplates:
+    writer_system: str = DEFAULT_WRITER_SYSTEM_PROMPT
+    writer_user: str = DEFAULT_WRITER_USER_PROMPT
+    reviewer_system: str = DEFAULT_REVIEWER_SYSTEM_PROMPT
+    reviewer_user: str = DEFAULT_REVIEWER_USER_PROMPT
+
+
+@dataclass
 class ChapterData:
     number: int
     title: str
@@ -78,6 +181,8 @@ class ProjectData:
     total_words_target: int = 200000
     words_per_chapter: int = 4000
     rewrite_counts: Dict[str, int] = None
+    loop_config: LoopControlConfig = None
+    prompt_templates: PromptTemplates = None
     created_at: str = ""
     updated_at: str = ""
 
@@ -88,6 +193,10 @@ class ProjectData:
             self.chapters = []
         if self.rewrite_counts is None:
             self.rewrite_counts = {}
+        if self.loop_config is None:
+            self.loop_config = LoopControlConfig()
+        if self.prompt_templates is None:
+            self.prompt_templates = PromptTemplates()
         if not self.created_at:
             from datetime import datetime
             self.created_at = datetime.now().isoformat()
@@ -239,6 +348,23 @@ class ProjectController:
                 feedback=ch.get("feedback", ""),
             ))
         
+        loop_data = data.get("loop_config", {})
+        loop_config = LoopControlConfig(
+            mode=loop_data.get("mode", "manual"),
+            auto_loop_count=loop_data.get("auto_loop_count", 1),
+            current_loop=loop_data.get("current_loop", 1),
+            current_stage=loop_data.get("current_stage", "idle"),
+            batch_size=loop_data.get("batch_size", 3),
+        )
+
+        prompt_data = data.get("prompt_templates", {})
+        prompt_templates = PromptTemplates(
+            writer_system=prompt_data.get("writer_system", DEFAULT_WRITER_SYSTEM_PROMPT),
+            writer_user=prompt_data.get("writer_user", DEFAULT_WRITER_USER_PROMPT),
+            reviewer_system=prompt_data.get("reviewer_system", DEFAULT_REVIEWER_SYSTEM_PROMPT),
+            reviewer_user=prompt_data.get("reviewer_user", DEFAULT_REVIEWER_USER_PROMPT),
+        )
+
         return ProjectData(
             id=data["id"],
             title=data.get("title", ""),
@@ -248,6 +374,8 @@ class ProjectController:
             total_words_target=data.get("total_words_target", 200000),
             words_per_chapter=data.get("words_per_chapter", 4000),
             rewrite_counts=data.get("rewrite_counts", {}),
+            loop_config=loop_config,
+            prompt_templates=prompt_templates,
             created_at=data.get("created_at", ""),
             updated_at=data.get("updated_at", ""),
         )
@@ -298,6 +426,19 @@ class ProjectController:
             "total_words_target": project.total_words_target,
             "words_per_chapter": project.words_per_chapter,
             "rewrite_counts": project.rewrite_counts,
+            "loop_config": {
+                "mode": project.loop_config.mode,
+                "auto_loop_count": project.loop_config.auto_loop_count,
+                "current_loop": project.loop_config.current_loop,
+                "current_stage": project.loop_config.current_stage,
+                "batch_size": project.loop_config.batch_size,
+            } if project.loop_config else None,
+            "prompt_templates": {
+                "writer_system": project.prompt_templates.writer_system if project.prompt_templates else DEFAULT_WRITER_SYSTEM_PROMPT,
+                "writer_user": project.prompt_templates.writer_user if project.prompt_templates else DEFAULT_WRITER_USER_PROMPT,
+                "reviewer_system": project.prompt_templates.reviewer_system if project.prompt_templates else DEFAULT_REVIEWER_SYSTEM_PROMPT,
+                "reviewer_user": project.prompt_templates.reviewer_user if project.prompt_templates else DEFAULT_REVIEWER_USER_PROMPT,
+            },
             "created_at": project.created_at,
             "updated_at": project.updated_at,
         }
