@@ -101,6 +101,11 @@ class WritingController:
         pass_score = writing_config.pass_score_threshold
         word_target = writing_config.words_per_chapter
 
+        if project.loop_config:
+            project.loop_config.batch_size = batch_size
+            project.loop_config.current_stage = "idle"
+            project.loop_config.current_loop = 1
+
         rewrite_counts: Dict[str, int] = {}
         for ch in project.chapters:
             key = str(ch.number)
@@ -137,7 +142,7 @@ class WritingController:
             written: List[Chapter] = []
 
             stage = "writing"
-            self._update_project_stage(project, "writing")
+            self._update_project_stage(project, "writing", current_loop)
 
             while self._is_running and not self._is_paused:
                 stage_result = await self._execute_writing_stage(
@@ -168,7 +173,7 @@ class WritingController:
                 continue
 
             stage = "review"
-            self._update_project_stage(project, "review")
+            self._update_project_stage(project, "review", current_loop)
 
             review_result_data = await self._execute_review_stage(
                 written, memory_agent, reviewer_agent, project_id
@@ -222,7 +227,7 @@ class WritingController:
             self._save_project_chapters(project, existing_data, rewrite_counts)
 
             stage = "memorizing"
-            self._update_project_stage(project, "memorizing")
+            self._update_project_stage(project, "memorizing", current_loop)
 
             memory_result = await self._execute_memorizing_stage(written, memory_agent, project_id)
 
@@ -347,9 +352,11 @@ class WritingController:
                 pass
             self._decision_event.clear()
 
-    def _update_project_stage(self, project, stage: str):
+    def _update_project_stage(self, project, stage: str, loop: int = None):
         if project.loop_config:
             project.loop_config.current_stage = stage
+            if loop is not None:
+                project.loop_config.current_loop = loop
         self.project_controller.save_project(project)
 
     def _chapter_to_data(self, ch: 'Chapter', old_chapter: Optional['ChapterData'] = None, feedback: str = "") -> ChapterData:

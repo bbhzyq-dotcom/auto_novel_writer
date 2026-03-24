@@ -130,6 +130,18 @@ class WritingView(QWidget):
             else:
                 self.loop_control_panel.manual_radio.setChecked(True)
 
+            if project.loop_config.current_stage and project.loop_config.current_stage != "idle":
+                stage_text = {"writing": "写作", "review": "审稿", "memorizing": "记忆"}.get(project.loop_config.current_stage, "-")
+                self.stage_label.setText(f"阶段: {stage_text} (上次中断于第{project.loop_config.current_loop}轮)")
+                self.status_label.setText(f"状态: 已恢复 (点击开始继续)")
+
+                completed = len([ch for ch in project.chapters if ch.status == "finalized"])
+                total = len(project.outline.chapters)
+                if total > 0:
+                    percentage = int(completed / total * 100)
+                    self.progress_bar.setValue(percentage)
+                    self.progress_bar.setFormat(f"{percentage}% ({completed}/{total}) [已暂停]")
+
     def _refresh_chapter_list(self):
         self.chapter_list.clear()
         if not self.current_project_id:
