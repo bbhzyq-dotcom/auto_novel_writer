@@ -50,7 +50,7 @@ class WritingController:
         if self._decision_event:
             self._decision_event.set()
 
-    async def start_writing(self, project_id: str, mode: str = "manual", auto_count: int = 1):
+    async def start_writing(self, project_id: str, mode: str = "manual", auto_count: int = 1, auto_complete: bool = False):
         self._is_running = True
         self._is_paused = False
         self._user_decision = "confirm"
@@ -61,7 +61,8 @@ class WritingController:
             self.error_callback(f"项目不存在: {project_id}")
             return
 
-        self.progress_callback(f"开始写作: {project.title} (模式: {'自动' if mode == 'auto' else '手动'})")
+        mode_desc = "自动完成" if auto_complete else ("自动" if mode == "auto" else "手动")
+        self.progress_callback(f"开始写作: {project.title} (模式: {mode_desc})")
 
         writer_config = config_manager.get_writer_ai_config()
         reviewer_config = config_manager.get_reviewer_ai_config()
@@ -123,7 +124,7 @@ class WritingController:
             total_loops += 1
             current_loop += 1
             
-            if mode == "auto" and current_loop > auto_count:
+            if mode == "auto" and not auto_complete and current_loop > auto_count:
                 self.progress_callback(f"已达到自动循环次数 ({auto_count})，停止")
                 break
 

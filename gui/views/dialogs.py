@@ -1,6 +1,7 @@
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QTextEdit, QGroupBox, QTableWidget, QTableWidgetItem
+    QTextEdit, QGroupBox, QTableWidget, QTableWidgetItem,
+    QFormLayout, QRadioButton, QSpinBox, QCheckBox
 )
 from PyQt5.QtCore import Qt, pyqtSignal
 
@@ -101,15 +102,13 @@ class StageConfirmDialog(QDialog):
 
 
 class LoopControlPanel(QWidget):
-    start_write_requested = pyqtSignal(str, int)
+    start_write_requested = pyqtSignal(str, int, bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._init_ui()
 
     def _init_ui(self):
-        from PyQt5.QtWidgets import QFormLayout, QRadioButton, QSpinBox, QGroupBox, QVBoxLayout
-
         layout = QVBoxLayout(self)
 
         mode_group = QGroupBox("写作模式")
@@ -128,7 +127,7 @@ class LoopControlPanel(QWidget):
         self.auto_radio.toggled.connect(self._on_mode_changed)
         mode_layout.addWidget(self.auto_radio)
 
-        auto_desc = QLabel("自动执行指定循环次数")
+        auto_desc = QLabel("自动执行指定循环次数，或勾选自动完成写完所有章节")
         auto_desc.setStyleSheet("color: gray; font-size: 11px;")
         mode_layout.addWidget(auto_desc)
 
@@ -142,6 +141,11 @@ class LoopControlPanel(QWidget):
         self.loop_count_spin.setRange(1, 100)
         self.loop_count_spin.setValue(3)
         auto_config_layout.addRow("自动循环次数:", self.loop_count_spin)
+
+        self.auto_complete_check = QCheckBox("自动完成（忽略循环次数，写完所有章节）")
+        self.auto_complete_check.setChecked(False)
+        self.auto_complete_check.stateChanged.connect(self._on_auto_complete_changed)
+        auto_config_layout.addRow("", self.auto_complete_check)
 
         auto_config_group.setLayout(auto_config_layout)
         auto_config_group.setEnabled(False)
@@ -159,7 +163,14 @@ class LoopControlPanel(QWidget):
         is_manual = self.manual_radio.isChecked()
         self.auto_group.setEnabled(not is_manual)
 
+    def _on_auto_complete_changed(self):
+        if self.auto_complete_check.isChecked():
+            self.loop_count_spin.setEnabled(False)
+        else:
+            self.loop_count_spin.setEnabled(True)
+
     def _on_start(self):
         mode = "manual" if self.manual_radio.isChecked() else "auto"
         loop_count = self.loop_count_spin.value() if not self.manual_radio.isChecked() else 1
-        self.start_write_requested.emit(mode, loop_count)
+        auto_complete = self.auto_complete_check.isChecked() if mode == "auto" else False
+        self.start_write_requested.emit(mode, loop_count, auto_complete)

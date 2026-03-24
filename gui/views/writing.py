@@ -107,9 +107,10 @@ class WritingView(QWidget):
             return
         self.loop_control_panel.show()
 
-    def _on_start_write(self, mode, auto_count):
+    def _on_start_write(self, mode, auto_count, auto_complete=False):
         self.current_mode = mode
         self.current_auto_count = auto_count
+        self.current_auto_complete = auto_complete
         self._on_start()
 
     def load_project(self, project_id: str):
@@ -261,7 +262,8 @@ class WritingView(QWidget):
                 self.writing_controller.start_writing(
                     self.current_project_id,
                     mode=self.current_mode,
-                    auto_count=self.current_auto_count
+                    auto_count=self.current_auto_count,
+                    auto_complete=getattr(self, 'current_auto_complete', False)
                 )
             )
         finally:
