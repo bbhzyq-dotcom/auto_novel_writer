@@ -1,0 +1,327 @@
+from PyQt5.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+    QPushButton, QTabWidget, QFormLayout, QLineEdit,
+    QDoubleSpinBox, QSpinBox, QMessageBox, QGroupBox,
+    QComboBox, QCheckBox, QTextEdit
+)
+
+
+class ProviderConfigWidget(QWidget):
+    def __init__(self, provider_name: str, config: dict, parent=None):
+        super().__init__(parent)
+        self.provider_name = provider_name
+        self.config = config
+        self._init_ui()
+
+    def _init_ui(self):
+        layout = QFormLayout(self)
+
+        self.api_key_input = QLineEdit()
+        self.api_key_input.setEchoMode(QLineEdit.Password)
+        self.api_key_input.setText(self.config.get("api_key", ""))
+        self.api_key_input.setPlaceholderText("输入API Key")
+        layout.addRow("API Key:", self.api_key_input)
+
+        if self.provider_name in ["ollama", "custom", "azure"]:
+            self.base_url_input = QLineEdit()
+            self.base_url_input.setText(self.config.get("base_url", ""))
+            self.base_url_input.setPlaceholderText("Base URL")
+            layout.addRow("Base URL:", self.base_url_input)
+
+        self.model_input = QLineEdit()
+        self.model_input.setText(self.config.get("model", ""))
+        self.model_input.setPlaceholderText("模型名称")
+        layout.addRow("模型:", self.model_input)
+
+        self.temperature_input = QDoubleSpinBox()
+        self.temperature_input.setRange(0.0, 2.0)
+        self.temperature_input.setSingleStep(0.1)
+        self.temperature_input.setValue(self.config.get("temperature", 0.7))
+        layout.addRow("Temperature:", self.temperature_input)
+
+        self.max_tokens_input = QSpinBox()
+        self.max_tokens_input.setRange(100, 100000)
+        self.max_tokens_input.setSingleStep(100)
+        self.max_tokens_input.setValue(self.config.get("max_tokens", 4096))
+        layout.addRow("Max Tokens:", self.max_tokens_input)
+
+
+class AIConfigWidget(QWidget):
+    def __init__(self, config_manager, parent=None):
+        super().__init__(parent)
+        self.config_manager = config_manager
+        self._init_ui()
+        self._load_config()
+
+    def _init_ui(self):
+        layout = QVBoxLayout(self)
+
+        writer_group = QGroupBox("写作智能体配置")
+        writer_layout = QFormLayout()
+
+        self.writer_provider_combo = QComboBox()
+        self.writer_provider_combo.addItems(["openai", "anthropic", "azure", "ollama", "custom"])
+        self.writer_provider_combo.currentTextChanged.connect(self._on_writer_provider_changed)
+        writer_layout.addRow("AI平台:", self.writer_provider_combo)
+
+        self.writer_provider_widget = QWidget()
+        writer_layout.addRow("平台配置:", self.writer_provider_widget)
+
+        writer_group.setLayout(writer_layout)
+        layout.addWidget(writer_group)
+
+        reviewer_group = QGroupBox("审稿智能体配置")
+        reviewer_layout = QFormLayout()
+
+        self.reviewer_provider_combo = QComboBox()
+        self.reviewer_provider_combo.addItems(["openai", "anthropic", "azure", "ollama", "custom"])
+        self.reviewer_provider_combo.currentTextChanged.connect(self._on_reviewer_provider_changed)
+        reviewer_layout.addRow("AI平台:", self.reviewer_provider_combo)
+
+        self.reviewer_provider_widget = QWidget()
+        reviewer_layout.addRow("平台配置:", self.reviewer_provider_widget)
+
+        reviewer_group.setLayout(reviewer_layout)
+        layout.addWidget(reviewer_group)
+
+        buttons = QHBoxLayout()
+        self.save_btn = QPushButton("保存配置")
+        self.save_btn.clicked.connect(self._on_save)
+        buttons.addWidget(self.save_btn)
+        layout.addLayout(buttons)
+
+        layout.addStretch()
+
+    def _load_config(self):
+        config = self.config_manager.config
+
+        self.writer_provider_combo.setCurrentText(config.writer_config.provider)
+        self.reviewer_provider_combo.setCurrentText(config.reviewer_config.provider)
+
+        self._on_writer_provider_changed(config.writer_config.provider)
+        self._on_reviewer_provider_changed(config.reviewer_config.provider)
+
+    def _on_writer_provider_changed(self, provider: str):
+        config = self.config_manager.config.providers.get(provider, {})
+        self._setup_provider_widget(self.writer_provider_widget, provider, config)
+
+    def _on_reviewer_provider_changed(self, provider: str):
+        config = self.config_manager.config.providers.get(provider, {})
+        self._setup_provider_widget(self.reviewer_provider_widget, provider, config)
+
+    def _setup_provider_widget(self, container: QWidget, provider: str, config: dict):
+        while container.layout().count():
+            child = container.layout().takeAt(0)
+            if child.widget():
+                child.widget().deleteLater()
+
+        layout = QFormLayout(container)
+
+        if provider == "openai":
+            api_key_input = QLineEdit()
+            api_key_input.setEchoMode(QLineEdit.Password)
+            api_key_input.setText(config.api_key)
+            layout.addRow("API Key:", api_key_input)
+
+            model_input = QComboBox()
+            model_input.addItems(["gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-3.5-turbo"])
+            model_input.setCurrentText(config.model or "gpt-4o")
+            layout.addRow("模型:", model_input)
+
+        elif provider == "anthropic":
+            api_key_input = QLineEdit()
+            api_key_input.setEchoMode(QLineEdit.Password)
+            api_key_input.setText(config.api_key)
+            layout.addRow("API Key:", api_key_input)
+
+            model_input = QComboBox()
+            model_input.addItems(["claude-sonnet-4-20250514", "claude-3-5-sonnet-20241022", "claude-3-opus"])
+            model_input.setCurrentText(config.model or "claude-sonnet-4-20250514")
+            layout.addRow("模型:", model_input)
+
+        elif provider == "azure":
+            api_key_input = QLineEdit()
+            api_key_input.setEchoMode(QLineEdit.Password)
+            api_key_input.setText(config.api_key)
+            layout.addRow("API Key:", api_key_input)
+
+            base_url_input = QLineEdit()
+            base_url_input.setText(config.base_url or "https://xxx.openai.azure.com")
+            layout.addRow("Endpoint:", base_url_input)
+
+            model_input = QLineEdit()
+            model_input.setText(config.model or "gpt-4o")
+            layout.addRow("部署名:", model_input)
+
+        elif provider == "ollama":
+            base_url_input = QLineEdit()
+            base_url_input.setText(config.base_url or "http://localhost:11434")
+            layout.addRow("地址:", base_url_input)
+
+            model_input = QLineEdit()
+            model_input.setText(config.model or "llama3")
+            layout.addRow("模型:", model_input)
+
+        elif provider == "custom":
+            api_key_input = QLineEdit()
+            api_key_input.setEchoMode(QLineEdit.Password)
+            api_key_input.setText(config.api_key)
+            layout.addRow("API Key:", api_key_input)
+
+            base_url_input = QLineEdit()
+            base_url_input.setText(config.base_url or "https://api.example.com")
+            layout.addRow("Base URL:", base_url_input)
+
+            model_input = QLineEdit()
+            model_input.setText(config.model or "")
+            layout.addRow("模型:", model_input)
+
+    def _on_save(self):
+        try:
+            writer_provider = self.writer_provider_combo.currentText()
+            reviewer_provider = self.reviewer_provider_combo.currentText()
+
+            self.config_manager.update_writer_config(writer_provider)
+            self.config_manager.update_reviewer_config(reviewer_provider)
+
+            writer_config = self.config_manager.config.providers.get(writer_provider)
+            if writer_config:
+                writer_config.model = self._get_model_from_widget(self.writer_provider_widget)
+                self.config_manager.update_provider(writer_provider, writer_config)
+
+            reviewer_config = self.config_manager.config.providers.get(reviewer_provider)
+            if reviewer_config:
+                reviewer_config.model = self._get_model_from_widget(self.reviewer_provider_widget)
+                self.config_manager.update_provider(reviewer_provider, reviewer_config)
+
+            self.config_manager.save()
+            QMessageBox.information(self, "成功", "配置保存成功")
+        except Exception as e:
+            QMessageBox.warning(self, "错误", f"保存失败: {e}")
+
+    def _get_model_from_widget(self, widget: QWidget) -> str:
+        layout = widget.layout()
+        for i in range(layout.count()):
+            item = layout.itemAt(i)
+            if item.widget() and isinstance(item.widget(), QComboBox):
+                return item.widget().currentText()
+            elif item.widget() and isinstance(item.widget(), QLineEdit):
+                return item.widget().text()
+        return ""
+
+
+class WritingConfigWidget(QWidget):
+    def __init__(self, config_manager, parent=None):
+        super().__init__(parent)
+        self.config_manager = config_manager
+        self._init_ui()
+        self._load_config()
+
+    def _init_ui(self):
+        layout = QFormLayout(self)
+
+        self.batch_size_input = QSpinBox()
+        self.batch_size_input.setRange(1, 10)
+        layout.addRow("每批章节数:", self.batch_size_input)
+
+        self.max_rewrite_input = QSpinBox()
+        self.max_rewrite_input.setRange(1, 10)
+        layout.addRow("最大重写次数:", self.max_rewrite_input)
+
+        self.words_per_chapter_input = QSpinBox()
+        self.words_per_chapter_input.setRange(1000, 10000)
+        self.words_per_chapter_input.setSingleStep(500)
+        layout.addRow("目标字数:", self.words_per_chapter_input)
+
+        self.pass_score_input = QDoubleSpinBox()
+        self.pass_score_input.setRange(1.0, 10.0)
+        self.pass_score_input.setSingleStep(0.5)
+        layout.addRow("通过分数:", self.pass_score_input)
+
+        style_weight = QDoubleSpinBox()
+        style_weight.setRange(0.0, 1.0)
+        style_weight.setSingleStep(0.1)
+        style_weight.setValue(0.3)
+        layout.addRow("风格权重:", style_weight)
+
+        logic_weight = QDoubleSpinBox()
+        logic_weight.setRange(0.0, 1.0)
+        logic_weight.setSingleStep(0.1)
+        logic_weight.setValue(0.4)
+        layout.addRow("逻辑权重:", logic_weight)
+
+        detail_weight = QDoubleSpinBox()
+        detail_weight.setRange(0.0, 1.0)
+        detail_weight.setSingleStep(0.1)
+        detail_weight.setValue(0.3)
+        layout.addRow("细节权重:", detail_weight)
+
+        self.save_btn = QPushButton("保存")
+        self.save_btn.clicked.connect(self._on_save)
+        layout.addRow("", self.save_btn)
+
+    def _load_config(self):
+        config = self.config_manager.config.writing_config
+        self.batch_size_input.setValue(config.batch_size)
+        self.max_rewrite_input.setValue(config.max_rewrite_count)
+        self.words_per_chapter_input.setValue(config.words_per_chapter)
+        self.pass_score_input.setValue(config.pass_score_threshold)
+
+    def _on_save(self):
+        try:
+            self.config_manager.update_writing_config(
+                batch_size=self.batch_size_input.value(),
+                max_rewrite_count=self.max_rewrite_input.value(),
+                words_per_chapter=self.words_per_chapter_input.value(),
+                pass_score_threshold=self.pass_score_input.value(),
+            )
+            self.config_manager.save()
+            QMessageBox.information(self, "成功", "配置保存成功")
+        except Exception as e:
+            QMessageBox.warning(self, "错误", f"保存失败: {e}")
+
+
+class RAGManageWidget(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._init_ui()
+
+    def _init_ui(self):
+        layout = QVBoxLayout(self)
+
+        self.status_label = QLabel("RAG知识库状态: 未加载")
+        layout.addWidget(self.status_label)
+
+        self.clear_btn = QPushButton("清除RAG记忆")
+        self.clear_btn.clicked.connect(self._on_clear)
+        layout.addWidget(self.clear_btn)
+
+        layout.addStretch()
+
+    def load_status(self, project_id: str):
+        self.current_project_id = project_id
+        self.status_label.setText(f"RAG知识库状态: 项目ID {project_id}")
+
+    def _on_clear(self):
+        reply = QMessageBox.question(self, "确认", "确定要清除RAG记忆吗？此操作不可恢复！",
+                                     QMessageBox.Yes | QMessageBox.No)
+        if reply == QMessageBox.Yes:
+            QMessageBox.information(self, "提示", "清除功能待实现")
+
+
+class SettingsView(QWidget):
+    def __init__(self, config_manager, parent=None):
+        super().__init__(parent)
+        self.config_manager = config_manager
+        self._init_ui()
+
+    def _init_ui(self):
+        layout = QVBoxLayout(self)
+
+        tabs = QTabWidget()
+
+        tabs.addTab(AIConfigWidget(self.config_manager), "AI配置")
+        tabs.addTab(WritingConfigWidget(self.config_manager), "写作参数")
+        tabs.addTab(RAGManageWidget(), "RAG管理")
+
+        layout.addWidget(tabs)
