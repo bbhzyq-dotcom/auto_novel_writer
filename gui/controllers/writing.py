@@ -6,8 +6,12 @@ import asyncio
 from typing import Optional, Callable, List, Dict, Any
 from datetime import datetime
 
+from typing import TYPE_CHECKING
 from .project import ProjectController, ChapterData
 from .config import config_manager
+
+if TYPE_CHECKING:
+    from agents.common.types import Chapter
 
 
 class WritingController:
@@ -52,7 +56,7 @@ class WritingController:
         from agents.writer.agent import WriterAgent
         from agents.reviewer.agent import ReviewerAgent
         from agents.memory.agent import MemoryAgent
-        from agents.common.types import ChapterBrief, Outline, Chapter, SearchResult
+        from agents.common.types import ChapterBrief, Outline, Chapter, SearchResult, WorldSettings
 
         writer_agent = WriterAgent()
         reviewer_agent = ReviewerAgent()
@@ -72,7 +76,7 @@ class WritingController:
             synopsis=project.outline.synopsis,
             chapters=[ChapterBrief(title=ch.title, summary=ch.summary) for ch in project.outline.chapters],
             characters=[],
-            world_settings=None
+            world_settings=WorldSettings()
         )
 
         batch_size = writing_config.batch_size
@@ -80,8 +84,14 @@ class WritingController:
         pass_score = writing_config.pass_score_threshold
         word_target = writing_config.words_per_chapter
 
-        existing_chapters = {ch.number: ch for ch in project.chapters}
-        start_chapter = max(existing_chapters.keys()) + 1 if existing_chapters else 1
+        rewrite_counts: Dict[str, int] = {}
+        for ch in project.chapters:
+            key = str(ch.number)
+            if ch.version > 1:
+                rewrite_counts[key] = ch.version - 1
+
+        existing_data = {ch.number: ch for ch in project.chapters}
+        start_chapter = max(existing_data.keys()) + 1 if existing_data else 1
 
         for i in range(start_chapter - 1, len(outline.chapters), batch_size):
             if not self._is_running:
@@ -95,6 +105,8 @@ class WritingController:
                     return
 
             batch_chapters = outline.chapters[i:i + batch_size]
+
+            written: List[Chapter] = []
 
             while self._is_running and not self._is_paused:
                 self.progress_callback(f"正在写作第{batch_chapters[0].title}...")
@@ -118,13 +130,15 @@ class WritingController:
                 except Exception as e:
                     self.error_callback(f"写作失败: {e}")
                     written = []
+                    break
 
                 for ch in written:
-                    existing = existing_chapters.get(ch.number)
-                    if existing:
-                        ch.version = existing.version + 1
-                        ch.scores = existing.scores
-                        ch.rewrite_counts = existing.rewrite_counts.get(str(ch.number), 0) + 1
+                    key = str(ch.number)
+                    if key in existing_data:
+                        old_ch = existing_data[key]
+                        ch.version = old_ch.version + 1
+                        ch.word_count = len(ch.content)
+                        rewrite_counts[key] = rewrite_counts.get(key, 0) + 1
 
                 self.progress_callback(f"正在审稿...")
 
@@ -138,46 +152,52 @@ class WritingController:
                     self.error_callback(f"审稿失败: {e}")
 
                 all_pass = True
+                chapter_scores = {}
                 if review_result:
                     for j, review in enumerate(review_result.reviews):
                         ch = written[j]
-                        ch.scores = {
+                        chapter_scores[ch.number] = {
                             "style": review.style_score,
                             "logic": review.logic_score,
-                            "detail": review.detail_score
+                            "detail": review.detail_score,
+                            "overall": review.overall
                         }
-                        ch.score = review.overall
 
-                        if review.need_rewrite:
+                    if review_result.need_rewrite:
+                        for j, ch in enumerate(written):
                             rewrite_key = str(ch.number)
-                            current_rewrites = project.rewrite_counts.get(rewrite_key, 0)
+                            current_rewrites = rewrite_counts.get(rewrite_key, 0)
                             if current_rewrites < max_rewrite:
                                 all_pass = False
                                 self.progress_callback(f"第{ch.number}章需重写 (第{current_rewrites + 1}次)")
-                                project.rewrite_counts[rewrite_key] = current_rewrites + 1
+                                rewrite_counts[rewrite_key] = current_rewrites + 1
                                 try:
-                                    new_ch = await writer_agent.rewrite_chapter(ch, review.feedback, word_target)
+                                    new_ch = await writer_agent.rewrite_chapter(
+                                        chapter=ch,
+                                        feedback=review_result.feedback,
+                                        word_target=word_target
+                                    )
                                     written[j] = new_ch
-                                    continue
                                 except Exception as e:
                                     self.error_callback(f"重写失败: {e}")
 
-                        if ch.score >= pass_score:
+                    for j, ch in enumerate(written):
+                        score_info = chapter_scores.get(ch.number, {})
+                        if score_info.get("overall", 0) >= pass_score:
                             ch.status = "finalized"
-                            ch.finalized_at = datetime.now().isoformat()
+                            ch.finalized_at = datetime.now()
                         else:
                             all_pass = False
 
                 for ch in written:
-                    existing_chapters[ch.number] = ch
+                    existing_data[ch.number] = self._chapter_to_data(ch)
 
-                project.chapters = list(existing_chapters.values())
-                self.project_controller.save_project(project)
+                self._save_project_chapters(project, existing_data, rewrite_counts)
 
                 if all_pass or not review_result:
                     break
 
-            if self._is_running and not self._is_paused:
+            if self._is_running and not self._is_paused and written:
                 self.progress_callback(f"正在存储记忆...")
                 try:
                     finalized = [ch for ch in written if ch.status == "finalized"]
@@ -189,6 +209,24 @@ class WritingController:
         self._is_running = False
         self.progress_callback("写作完成!")
 
+    def _chapter_to_data(self, ch: 'Chapter') -> ChapterData:
+        return ChapterData(
+            number=ch.number,
+            title=ch.title,
+            content=ch.content,
+            word_count=ch.word_count,
+            status=ch.status,
+            score=0.0,
+            scores={"style": 0.0, "logic": 0.0, "detail": 0.0},
+            version=ch.version,
+            finalized_at=ch.finalized_at.isoformat() if ch.finalized_at else None
+        )
+
+    def _save_project_chapters(self, project, existing_data: Dict[int, ChapterData], rewrite_counts: Dict[str, int]):
+        project.chapters = list(existing_data.values())
+        project.rewrite_counts = rewrite_counts
+        self.project_controller.save_project(project)
+
     def get_progress(self, project_id: str) -> Dict[str, Any]:
         project = self.project_controller.load_project(project_id)
         if not project:
@@ -196,11 +234,10 @@ class WritingController:
 
         total = len(project.outline.chapters)
         completed = len([ch for ch in project.chapters if ch.status == "finalized"])
-        in_progress = len([ch for ch in project.chapters if ch.status == "reviewing"])
 
         return {
             "total": total,
             "completed": completed,
-            "in_progress": in_progress,
+            "in_progress": len(project.chapters) - completed,
             "percentage": int(completed / total * 100) if total > 0 else 0
         }
