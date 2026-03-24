@@ -63,16 +63,24 @@ class WritingView(QWidget):
         self.chapter_content.setReadOnly(True)
         chapters_layout.addWidget(self.chapter_content, 2)
 
+        self.version_label = QLabel("版本选择: 当前版本")
+        chapters_layout.addWidget(self.version_label, 1)
+
         tabs.addTab(self.chapters_tab, "章节内容")
 
         self.reviews_tab = QWidget()
         reviews_layout = QVBoxLayout(self.reviews_tab)
 
         self.review_table = QTableWidget()
-        self.review_table.setColumnCount(5)
-        self.review_table.setHorizontalHeaderLabels(["章节", "风格", "逻辑", "细节", "综合"])
+        self.review_table.setColumnCount(6)
+        self.review_table.setHorizontalHeaderLabels(["章节", "版本", "风格", "逻辑", "细节", "综合"])
         self.review_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.review_table.cellClicked.connect(self._on_review_cell_clicked)
         reviews_layout.addWidget(self.review_table)
+
+        self.feedback_label = QLabel("点击审稿记录查看修改意见")
+        self.feedback_label.setWordWrap(True)
+        reviews_layout.addWidget(self.feedback_label)
 
         tabs.addTab(self.reviews_tab, "审稿历史")
 
@@ -98,13 +106,16 @@ class WritingView(QWidget):
             return
 
         for ch in project.chapters:
+            history_count = len(ch.version_history) if ch.version_history else 0
             status_icon = {"draft": "[草稿]", "reviewing": "[审稿中]", "finalized": "[定稿]"}.get(ch.status, "")
-            item = QListWidgetItem(f"{ch.title} {status_icon} (v{ch.version})")
+            history_info = f" (共{history_count + 1}个版本)" if history_count > 0 else ""
+            item = QListWidgetItem(f"{ch.title} {status_icon} (v{ch.version}){history_info}")
             item.setData(Qt.UserRole, ch.number)
             self.chapter_list.addItem(item)
 
     def _refresh_review_table(self):
         self.review_table.setRowCount(0)
+        self.review_table_data = []
         if not self.current_project_id:
             return
 
@@ -117,10 +128,20 @@ class WritingView(QWidget):
                 row = self.review_table.rowCount()
                 self.review_table.insertRow(row)
                 self.review_table.setItem(row, 0, QTableWidgetItem(ch.title))
-                self.review_table.setItem(row, 1, QTableWidgetItem(f"{ch.scores.get('style', 0):.1f}"))
-                self.review_table.setItem(row, 2, QTableWidgetItem(f"{ch.scores.get('logic', 0):.1f}"))
-                self.review_table.setItem(row, 3, QTableWidgetItem(f"{ch.scores.get('detail', 0):.1f}"))
-                self.review_table.setItem(row, 4, QTableWidgetItem(f"{ch.score:.1f}"))
+                self.review_table.setItem(row, 1, QTableWidgetItem(f"v{ch.version}"))
+                self.review_table.setItem(row, 2, QTableWidgetItem(f"{ch.scores.get('style', 0):.1f}"))
+                self.review_table.setItem(row, 3, QTableWidgetItem(f"{ch.scores.get('logic', 0):.1f}"))
+                self.review_table.setItem(row, 4, QTableWidgetItem(f"{ch.scores.get('detail', 0):.1f}"))
+                self.review_table.setItem(row, 5, QTableWidgetItem(f"{ch.score:.1f}"))
+                self.review_table_data.append(ch)
+
+    def _on_review_cell_clicked(self, row, column):
+        if row < len(self.review_table_data):
+            ch = self.review_table_data[row]
+            if hasattr(ch, 'feedback') and ch.feedback:
+                self.feedback_label.setText(f"<b>章节:</b> {ch.title} v{ch.version}<br><b>修改意见:</b><br>{ch.feedback}")
+            else:
+                self.feedback_label.setText(f"<b>章节:</b> {ch.title} v{ch.version}<br>该版本暂无修改意见")
 
     def _on_chapter_selected(self, item):
         chapter_num = item.data(Qt.UserRole)
@@ -133,13 +154,28 @@ class WritingView(QWidget):
 
         for ch in project.chapters:
             if ch.number == chapter_num:
-                self.chapter_content.setText(
-                    f"<h3>{ch.title}</h3>"
-                    f"<p><b>版本:</b> {ch.version} | <b>字数:</b> {ch.word_count} | <b>评分:</b> {ch.score:.1f}</p>"
-                    f"<hr>"
-                    f"<p>{ch.content}</p>"
-                )
+                self.current_chapter = ch
+                self._display_chapter_version(ch, is_current=True)
                 break
+
+    def _display_chapter_version(self, ch, is_current=True):
+        if is_current:
+            self.version_label.setText(f"<b>{ch.title}</b> - 当前版本 (v{ch.version})")
+            self.chapter_content.setText(
+                f"<h3>{ch.title}</h3>"
+                f"<p><b>版本:</b> {ch.version} | <b>字数:</b> {ch.word_count} | <b>评分:</b> {ch.score:.1f}</p>"
+                f"<p><b>状态:</b> {ch.status} | <b>反馈:</b> {ch.feedback or '无'}</p>"
+                f"<hr>"
+                f"<pre>{ch.content}</pre>"
+            )
+        else:
+            self.version_label.setText(f"<b>{ch.title}</b> - 历史版本 v{ch.version}")
+            self.chapter_content.setText(
+                f"<h3>{ch.title}</h3>"
+                f"<p><b>版本:</b> {ch.version} | <b>字数:</b> {ch.word_count} | <b>评分:</b> {ch.score:.1f}</p>"
+                f"<hr>"
+                f"<pre>{ch.content}</pre>"
+            )
 
     def _on_start(self):
         if not self.current_project_id:
@@ -171,6 +207,15 @@ class WritingView(QWidget):
 
     def _on_progress(self, message: str):
         self.status_label.setText(f"状态: {message}")
+
+        project = self.project_controller.load_project(self.current_project_id)
+        if project:
+            total = len(project.outline.chapters)
+            completed = len([ch for ch in project.chapters if ch.status == "finalized"])
+            if total > 0:
+                percentage = int(completed / total * 100)
+                self.progress_bar.setValue(percentage)
+                self.progress_bar.setFormat(f"{percentage}% ({completed}/{total})")
 
     def _on_error(self, message: str):
         QMessageBox.warning(self, "错误", message)

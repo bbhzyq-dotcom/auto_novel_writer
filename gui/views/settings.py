@@ -282,15 +282,33 @@ class WritingConfigWidget(QWidget):
 
 
 class RAGManageWidget(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, config_manager, parent=None):
         super().__init__(parent)
+        self.config_manager = config_manager
+        self.current_project_id = None
         self._init_ui()
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
 
-        self.status_label = QLabel("RAG知识库状态: 未加载")
-        layout.addWidget(self.status_label)
+        info_group = QGroupBox("RAG知识库状态")
+        info_layout = QFormLayout()
+
+        self.chapters_count_label = QLabel("0")
+        info_layout.addRow("已索引章节:", self.chapters_count_label)
+
+        self.characters_count_label = QLabel("0")
+        info_layout.addRow("人物数:", self.characters_count_label)
+
+        self.world_settings_count_label = QLabel("0")
+        info_layout.addRow("世界观设定:", self.world_settings_count_label)
+
+        info_group.setLayout(info_layout)
+        layout.addWidget(info_group)
+
+        self.refresh_btn = QPushButton("刷新状态")
+        self.refresh_btn.clicked.connect(self._on_refresh)
+        layout.addWidget(self.refresh_btn)
 
         self.clear_btn = QPushButton("清除RAG记忆")
         self.clear_btn.clicked.connect(self._on_clear)
@@ -298,15 +316,73 @@ class RAGManageWidget(QWidget):
 
         layout.addStretch()
 
-    def load_status(self, project_id: str):
+    def load_project(self, project_id: str):
         self.current_project_id = project_id
-        self.status_label.setText(f"RAG知识库状态: 项目ID {project_id}")
+        self._load_status()
+
+    def _load_status(self):
+        if not self.current_project_id:
+            self.chapters_count_label.setText("0")
+            self.characters_count_label.setText("0")
+            self.world_settings_count_label.setText("0")
+            return
+
+        try:
+            from pathlib import Path
+            import sys
+            sys.path.insert(0, str(Path(__file__).parent.parent.parent / "agents"))
+
+            from agents.memory.agent import MemoryAgent
+            import asyncio
+
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            memory_agent = MemoryAgent()
+            summary = loop.run_until_complete(memory_agent.get_summary(self.current_project_id))
+            loop.close()
+
+            self.chapters_count_label.setText(str(summary.get("indexed_chapters", 0)))
+            self.characters_count_label.setText(str(len(summary.get("characters", []))))
+            self.world_settings_count_label.setText(str(len(summary.get("world_settings", {}))))
+
+        except Exception as e:
+            self.chapters_count_label.setText(f"错误: {e}")
+
+    def _on_refresh(self):
+        self._load_status()
 
     def _on_clear(self):
+        if not self.current_project_id:
+            QMessageBox.warning(self, "错误", "请先选择一个项目")
+            return
+
         reply = QMessageBox.question(self, "确认", "确定要清除RAG记忆吗？此操作不可恢复！",
                                      QMessageBox.Yes | QMessageBox.No)
         if reply == QMessageBox.Yes:
-            QMessageBox.information(self, "提示", "清除功能待实现")
+            try:
+                from pathlib import Path
+                import sys
+                sys.path.insert(0, str(Path(__file__).parent.parent.parent / "agents"))
+
+                from agents.memory.agent import MemoryAgent
+                import sqlite3
+
+                memory_agent = MemoryAgent()
+                conn = sqlite3.connect(memory_agent.db_path)
+                cursor = conn.cursor()
+
+                cursor.execute("DELETE FROM chapters WHERE project_id = ?", (self.current_project_id,))
+                cursor.execute("DELETE FROM characters WHERE project_id = ?", (self.current_project_id,))
+                cursor.execute("DELETE FROM world_settings WHERE project_id = ?", (self.current_project_id,))
+
+                conn.commit()
+                conn.close()
+
+                QMessageBox.information(self, "成功", "RAG记忆已清除")
+                self._load_status()
+
+            except Exception as e:
+                QMessageBox.warning(self, "错误", f"清除失败: {e}")
 
 
 class SettingsView(QWidget):
@@ -322,6 +398,7 @@ class SettingsView(QWidget):
 
         tabs.addTab(AIConfigWidget(self.config_manager), "AI配置")
         tabs.addTab(WritingConfigWidget(self.config_manager), "写作参数")
-        tabs.addTab(RAGManageWidget(), "RAG管理")
+        self.rag_widget = RAGManageWidget(self.config_manager)
+        tabs.addTab(self.rag_widget, "RAG管理")
 
         layout.addWidget(tabs)

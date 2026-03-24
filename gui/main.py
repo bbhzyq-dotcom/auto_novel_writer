@@ -41,11 +41,15 @@ class AutoNovelWriterApp(QMainWindow):
         file_menu = menubar.addMenu("文件")
 
         new_project_action = self.createAction("新建项目", self.on_new_project, "Ctrl+N")
+        import_project_action = self.createAction("导入项目", self.on_import_project)
+        export_project_action = self.createAction("导出项目", self.on_export_project)
         import_action = self.createAction("导入配置", self.on_import_config)
         export_action = self.createAction("导出配置", self.on_export_config)
         exit_action = self.createAction("退出", self.close, "Ctrl+Q")
 
         file_menu.addAction(new_project_action)
+        file_menu.addAction(import_project_action)
+        file_menu.addAction(export_project_action)
         file_menu.addSeparator()
         file_menu.addAction(import_action)
         file_menu.addAction(export_action)
@@ -95,6 +99,7 @@ class AutoNovelWriterApp(QMainWindow):
     def _on_project_selected(self, project_id: str):
         self.tab_widget.setCurrentIndex(1)
         self.writing_view.load_project(project_id)
+        self.settings_view.rag_widget.load_project(project_id)
 
     def on_new_project(self):
         from gui.views.project import NewProjectDialog
@@ -142,6 +147,48 @@ class AutoNovelWriterApp(QMainWindow):
             except Exception as e:
                 QMessageBox.warning(self, "错误", f"配置导出失败: {e}")
                 self.log(f"配置导出失败: {e}", "ERROR")
+
+    def on_import_project(self):
+        from PyQt5.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getOpenFileName(self, "导入项目", "", "JSON Files (*.json)")
+        if path:
+            try:
+                project = self.project_controller.import_project(path)
+                if project:
+                    self.project_view.list_widget.refresh()
+                    QMessageBox.information(self, "成功", f"项目 '{project.title}' 导入成功")
+                    self.log(f"导入项目: {project.title}", "SUCCESS")
+                else:
+                    QMessageBox.warning(self, "错误", "项目导入失败")
+                    self.log("项目导入失败", "ERROR")
+            except Exception as e:
+                QMessageBox.warning(self, "错误", f"项目导入失败: {e}")
+                self.log(f"项目导入失败: {e}", "ERROR")
+
+    def on_export_project(self):
+        from PyQt5.QtWidgets import QFileDialog
+        project = self.project_controller.load_project(
+            self.project_view.detail_widget.current_project_id
+        ) if hasattr(self.project_view.detail_widget, 'current_project_id') else None
+
+        if not project:
+            QMessageBox.warning(self, "错误", "请先选择一个项目")
+            return
+
+        path, _ = QFileDialog.getSaveFileName(
+            self, "导出项目", f"{project.title}.json", "JSON Files (*.json)"
+        )
+        if path:
+            try:
+                if self.project_controller.export_project(project.id, path):
+                    QMessageBox.information(self, "成功", "项目导出成功")
+                    self.log(f"导出项目: {project.title}", "SUCCESS")
+                else:
+                    QMessageBox.warning(self, "错误", "项目导出失败")
+                    self.log("项目导出失败", "ERROR")
+            except Exception as e:
+                QMessageBox.warning(self, "错误", f"项目导出失败: {e}")
+                self.log(f"项目导出失败: {e}", "ERROR")
 
     def on_about(self):
         QMessageBox.about(self, "关于",

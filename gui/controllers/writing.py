@@ -7,7 +7,7 @@ from typing import Optional, Callable, List, Dict, Any
 from datetime import datetime
 
 from typing import TYPE_CHECKING
-from .project import ProjectController, ChapterData
+from .project import ProjectController, ChapterData, ChapterVersion
 from .config import config_manager
 
 if TYPE_CHECKING:
@@ -153,6 +153,7 @@ class WritingController:
 
                 all_pass = True
                 chapter_scores = {}
+                review_feedbacks = {}
                 if review_result:
                     for j, review in enumerate(review_result.reviews):
                         ch = written[j]
@@ -162,6 +163,7 @@ class WritingController:
                             "detail": review.detail_score,
                             "overall": review.overall
                         }
+                        review_feedbacks[ch.number] = review_result.feedback
 
                     if review_result.need_rewrite:
                         for j, ch in enumerate(written):
@@ -190,7 +192,9 @@ class WritingController:
                             all_pass = False
 
                 for ch in written:
-                    existing_data[ch.number] = self._chapter_to_data(ch)
+                    old_ch = existing_data.get(ch.number)
+                    feedback = review_feedbacks.get(ch.number, "")
+                    existing_data[ch.number] = self._chapter_to_data(ch, old_ch, feedback)
 
                 self._save_project_chapters(project, existing_data, rewrite_counts)
 
@@ -209,7 +213,19 @@ class WritingController:
         self._is_running = False
         self.progress_callback("写作完成!")
 
-    def _chapter_to_data(self, ch: 'Chapter') -> ChapterData:
+    def _chapter_to_data(self, ch: 'Chapter', old_chapter: Optional['ChapterData'] = None, feedback: str = "") -> ChapterData:
+        if old_chapter and old_chapter.version > 0:
+            old_version = ChapterVersion(
+                content=old_chapter.content,
+                word_count=old_chapter.word_count,
+                score=old_chapter.score,
+                scores=old_chapter.scores,
+                finalized_at=old_chapter.finalized_at,
+            )
+            version_history = old_chapter.version_history + [old_version]
+        else:
+            version_history = []
+
         return ChapterData(
             number=ch.number,
             title=ch.title,
@@ -219,7 +235,9 @@ class WritingController:
             score=0.0,
             scores={"style": 0.0, "logic": 0.0, "detail": 0.0},
             version=ch.version,
-            finalized_at=ch.finalized_at.isoformat() if ch.finalized_at else None
+            finalized_at=ch.finalized_at.isoformat() if ch.finalized_at else None,
+            version_history=version_history,
+            feedback=feedback,
         )
 
     def _save_project_chapters(self, project, existing_data: Dict[int, ChapterData], rewrite_counts: Dict[str, int]):

@@ -6,6 +6,19 @@ from dataclasses import dataclass, asdict
 
 
 @dataclass
+class ChapterVersion:
+    content: str = ""
+    word_count: int = 0
+    score: float = 0.0
+    scores: Dict[str, float] = None
+    finalized_at: Optional[str] = None
+
+    def __post_init__(self):
+        if self.scores is None:
+            self.scores = {"style": 0.0, "logic": 0.0, "detail": 0.0}
+
+
+@dataclass
 class ChapterData:
     number: int
     title: str
@@ -17,10 +30,14 @@ class ChapterData:
     scores: Dict[str, float] = None
     version: int = 1
     finalized_at: Optional[str] = None
+    version_history: List[ChapterVersion] = None
+    feedback: str = ""
 
     def __post_init__(self):
         if self.scores is None:
             self.scores = {"style": 0.0, "logic": 0.0, "detail": 0.0}
+        if self.version_history is None:
+            self.version_history = []
 
 
 @dataclass
@@ -162,6 +179,29 @@ class ProjectController:
         
         return "\n".join(lines)
 
+    def export_project(self, project_id: str, file_path: str) -> bool:
+        project = self.load_project(project_id)
+        if not project:
+            return False
+        try:
+            data = self._to_dict(project)
+            with open(file_path, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            return True
+        except Exception:
+            return False
+
+    def import_project(self, file_path: str) -> Optional[ProjectData]:
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            project = self._from_dict(data)
+            project.id = str(uuid.uuid4())
+            self.save_project(project)
+            return project
+        except Exception:
+            return None
+
     def _from_dict(self, data: dict) -> ProjectData:
         outline_data = data.get("outline", {})
         outline = OutlineData(
@@ -174,6 +214,16 @@ class ProjectController:
         chapters = []
         for ch in data.get("chapters", []):
             scores = ch.get("scores", {"style": 0.0, "logic": 0.0, "detail": 0.0})
+            version_history = []
+            for v in ch.get("version_history", []):
+                v_scores = v.get("scores", {"style": 0.0, "logic": 0.0, "detail": 0.0})
+                version_history.append(ChapterVersion(
+                    content=v.get("content", ""),
+                    word_count=v.get("word_count", 0),
+                    score=v.get("score", 0.0),
+                    scores=v_scores,
+                    finalized_at=v.get("finalized_at"),
+                ))
             chapters.append(ChapterData(
                 number=ch["number"],
                 title=ch.get("title", ""),
@@ -185,6 +235,8 @@ class ProjectController:
                 scores=scores,
                 version=ch.get("version", 1),
                 finalized_at=ch.get("finalized_at"),
+                version_history=version_history,
+                feedback=ch.get("feedback", ""),
             ))
         
         return ProjectData(
@@ -228,6 +280,17 @@ class ProjectController:
                     "scores": ch.scores,
                     "version": ch.version,
                     "finalized_at": ch.finalized_at,
+                    "version_history": [
+                        {
+                            "content": v.content,
+                            "word_count": v.word_count,
+                            "score": v.score,
+                            "scores": v.scores,
+                            "finalized_at": v.finalized_at,
+                        }
+                        for v in ch.version_history
+                    ],
+                    "feedback": ch.feedback,
                 }
                 for ch in project.chapters
             ],
