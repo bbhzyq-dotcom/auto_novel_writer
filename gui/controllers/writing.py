@@ -35,18 +35,15 @@ class WritingController:
     def stop(self):
         self._is_running = False
         self._is_paused = False
+        self._user_decision = "stop"
         if self._decision_event:
             self._decision_event.set()
 
     def pause(self):
         self._is_paused = True
-        if self._decision_event:
-            self._decision_event.set()
 
     def resume(self):
         self._is_paused = False
-        if self._decision_event:
-            self._decision_event.clear()
 
     def set_decision(self, decision: str):
         self._user_decision = decision
@@ -157,9 +154,16 @@ class WritingController:
                 await self._wait_for_decision()
 
                 if self._user_decision == "redo":
-                    self._user_decision = "confirm"
-                    self.progress_callback("重新执行写作阶段...")
-                    continue
+                    rewrite_key = str(batch_chapters[0].title)
+                    current_rewrites = rewrite_counts.get(rewrite_key, 0)
+                    if current_rewrites >= max_rewrite:
+                        self.progress_callback(f"已达到最大重做次数 ({max_rewrite})，继续下一阶段")
+                        self._user_decision = "confirm"
+                    else:
+                        self._user_decision = "confirm"
+                        self.progress_callback("重新执行写作阶段...")
+                        rewrite_counts[rewrite_key] = current_rewrites + 1
+                        continue
                 elif self._user_decision == "skip":
                     self._user_decision = "confirm"
                     self.progress_callback("跳过写作阶段")
@@ -189,12 +193,15 @@ class WritingController:
                 self._user_decision = "confirm"
                 self.progress_callback("重新执行审稿阶段...")
                 for j, ch in enumerate(written):
-                    ch_to_redo = await writer_agent.rewrite_chapter(
-                        chapter=ch,
-                        feedback=review_result_data.feedback,
-                        word_target=word_target
-                    )
-                    written[j] = ch_to_redo
+                    try:
+                        ch_to_redo = await writer_agent.rewrite_chapter(
+                            chapter=ch,
+                            feedback=review_result_data.feedback,
+                            word_target=word_target
+                        )
+                        written[j] = ch_to_redo
+                    except Exception as e:
+                        self.error_callback(f"重写失败: {e}")
                 review_result_data = await self._execute_review_stage(
                     written, memory_agent, reviewer_agent, project_id
                 )
@@ -206,6 +213,8 @@ class WritingController:
                     self._user_decision = "confirm"
                     self.progress_callback("跳过审稿阶段")
                     continue
+                elif self._user_decision == "redo":
+                    self.progress_callback("已达到审稿重做限制，继续下一阶段")
 
             chapter_scores = review_result_data.scores
             review_feedbacks = {ch.number: review_result_data.feedback for ch in written}
@@ -254,7 +263,12 @@ class WritingController:
     async def _execute_writing_stage(self, batch_chapters, outline, memory_agent, writer_agent, project_id, word_target, existing_data) -> StageResult:
         self.progress_callback(f"正在写作第{batch_chapters[0].title}...")
 
-        context = await memory_agent.search(project_id, "", top_k=5)
+        try:
+            context = await memory_agent.search(project_id, "", top_k=5)
+        except Exception as e:
+            self.error_callback(f"检索上下文失败: {e}，将使用空上下文")
+            context = []
+
         context_results = [
             SearchResult(
                 chapter_num=r.chapter_num,
@@ -345,12 +359,20 @@ class WritingController:
             return StageResult(stage="memorizing", success=False, message=f"存储记忆失败: {e}")
 
     async def _wait_for_decision(self):
-        if self._decision_event:
-            try:
-                await asyncio.wait_for(self._decision_event.wait(), timeout=0.1)
-            except asyncio.TimeoutError:
-                pass
-            self._decision_event.clear()
+        if not self._decision_event:
+            return
+        
+        while self._is_running:
+            if self._decision_event.is_set():
+                return
+            
+            if self._is_paused:
+                await asyncio.sleep(0.1)
+                continue
+            
+            await asyncio.sleep(0.1)
+        
+        self._decision_event.set()
 
     def _update_project_stage(self, project, stage: str, loop: int = None):
         if project.loop_config:

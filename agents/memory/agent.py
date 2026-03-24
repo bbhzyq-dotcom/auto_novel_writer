@@ -74,24 +74,23 @@ class MemoryAgent:
     async def add_chapters(self, project_id: str, chapters: List[Chapter]) -> bool:
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
+        
+        try:
+            for chapter in chapters:
+                summary = self._generate_summary(chapter.content)
 
-        for chapter in chapters:
-            summary = self._generate_summary(chapter.content)
+                cursor.execute("""
+                    INSERT INTO chapters (project_id, chapter_num, content, summary)
+                    VALUES (?, ?, ?, ?)
+                """, (project_id, chapter.number, chapter.content, summary))
 
-            cursor.execute("""
-                INSERT INTO chapters (project_id, chapter_num, content, summary)
-                VALUES (?, ?, ?, ?)
-            """, (project_id, chapter.number, chapter.content, summary))
-
-            cursor.execute("""
-                UPDATE chapters
-                SET summary = ?
-                WHERE project_id = ? AND chapter_num = ?
-            """, (summary, project_id, chapter.number))
-
-        conn.commit()
-        conn.close()
-        return True
+            conn.commit()
+            return True
+        except Exception as e:
+            conn.rollback()
+            raise e
+        finally:
+            conn.close()
 
     async def search(
         self,
@@ -235,48 +234,66 @@ class MemoryAgent:
 
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
+        
+        try:
+            cursor.execute("""
+                INSERT INTO chapters (project_id, chapter_num, content, summary)
+                VALUES (?, ?, ?, ?)
+            """, (project_id, chapter_num, content, summary))
 
-        cursor.execute("""
-            INSERT INTO chapters (project_id, chapter_num, content, summary)
-            VALUES (?, ?, ?, ?)
-        """, (project_id, chapter_num, content, summary))
-
-        entry_id = cursor.lastrowid
-        conn.commit()
-        conn.close()
-        return entry_id
+            entry_id = cursor.lastrowid
+            conn.commit()
+            return entry_id if entry_id is not None else 0
+        except Exception as e:
+            conn.rollback()
+            raise e
+        finally:
+            conn.close()
 
     async def update_entry(self, entry_id: int, content: str = None, summary: str = None) -> bool:
+        if content is None and summary is None:
+            return False
+            
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
+        
+        try:
+            if content is not None:
+                if summary is None:
+                    summary = self._generate_summary(content)
+                cursor.execute("""
+                    UPDATE chapters SET content = ?, summary = ?
+                    WHERE id = ?
+                """, (content, summary, entry_id))
+            elif summary is not None:
+                cursor.execute("""
+                    UPDATE chapters SET summary = ?
+                    WHERE id = ?
+                """, (summary, entry_id))
 
-        if content is not None:
-            if summary is None:
-                summary = self._generate_summary(content)
-            cursor.execute("""
-                UPDATE chapters SET content = ?, summary = ?
-                WHERE id = ?
-            """, (content, summary, entry_id))
-        elif summary is not None:
-            cursor.execute("""
-                UPDATE chapters SET summary = ?
-                WHERE id = ?
-            """, (summary, entry_id))
-
-        affected = cursor.rowcount
-        conn.commit()
-        conn.close()
-        return affected > 0
+            affected = cursor.rowcount
+            conn.commit()
+            return affected > 0
+        except Exception as e:
+            conn.rollback()
+            raise e
+        finally:
+            conn.close()
 
     async def delete_entry(self, entry_id: int) -> bool:
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
-
-        cursor.execute("DELETE FROM chapters WHERE id = ?", (entry_id,))
-        affected = cursor.rowcount
-        conn.commit()
-        conn.close()
-        return affected > 0
+        
+        try:
+            cursor.execute("DELETE FROM chapters WHERE id = ?", (entry_id,))
+            affected = cursor.rowcount
+            conn.commit()
+            return affected > 0
+        except Exception as e:
+            conn.rollback()
+            raise e
+        finally:
+            conn.close()
 
     async def search_entries(self, project_id: str, keyword: str) -> List[dict]:
         conn = sqlite3.connect(self.db_path)
