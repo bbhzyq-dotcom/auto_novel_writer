@@ -1,0 +1,57 @@
+app:
+  host: "0.0.0.0"
+  port: 3000
+
+python_agent:
+  host: "localhost"
+  port: 8000
+
+writing:
+  words_per_chapter:
+    min: 3000
+    max: 5000
+    target: 4000
+  batch_size: 3
+  max_rewrite_count: 3
+  pass_score_threshold: 8.0
+
+review:
+  weights:
+    style: 0.3
+    logic: 0.4
+    detail: 0.3
+
+rag:
+  database: "storage/rag/novel.db"
+  top_k: 5
+  chunk_size: 500
+  embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
+
+ai:
+  default_provider: "openai"
+  default_model: "gpt-4o"
+  temperature: 0.8
+  max_tokens: 4096
+  providers:
+    openai:
+      api_base: "https://api.openai.com/v1"
+      models:
+        - gpt-4o
+        - gpt-4o-mini
+        - gpt-4-turbo
+    anthropic:
+      api_base: "https://api.anthropic.com"
+      models:
+        - claude-sonnet-4-20250514
+        - claude-3-5-sonnet-20241022
+        - claude-3-opus-20240229
+    azure:
+      api_version: "2024-02-01"
+    ollama:
+      api_base: "http://localhost:11434"
+      models:
+        - llama3
+        - llama3.1
+        - qwen2.5
+    custom:
+      api_base: ""
